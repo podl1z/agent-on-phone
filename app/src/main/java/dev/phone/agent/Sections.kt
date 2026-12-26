@@ -225,8 +225,11 @@ fun SettingsScreen(vm: Agent, host: MainActivity) {
                 }
             }
         }
+        Label("Приложения")
+        AppSettings(vm)
         Label("Голос и оформление")
         Glass {
+            VoiceSettings(vm, host)
             Entry(
                 Icons.AutoMirrored.Rounded.VolumeUp,
                 "Озвучивать ответы",
@@ -275,7 +278,10 @@ fun SettingsScreen(vm: Agent, host: MainActivity) {
                 "Маршруты передаются Яндекс Картам. Для поиска координат используется геокодер Android."
             )
         }
-        Caption("Agent on Phone · 0.1.0", Modifier.align(Alignment.CenterHorizontally))
+        Caption(
+            "Agent on Phone · ${BuildConfig.VERSION_NAME}",
+            Modifier.align(Alignment.CenterHorizontally),
+        )
     }
     if (logout)
         Confirm(

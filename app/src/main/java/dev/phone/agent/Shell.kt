@@ -498,24 +498,27 @@ private fun Prompts(vm: Agent, host: MainActivity) {
             )
         }
         is Pending.Pick ->
-            AlertDialog(
-                onDismissRequest = vm::cancel,
-                title = { Text(p.options.title) },
-                text = {
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
-                        p.options.choices.forEach { opt ->
-                            Text(
-                                opt.label,
-                                Modifier.fillMaxWidth()
-                                    .clickable { vm.choose(opt) }
-                                    .padding(vertical = 15.dp),
-                            )
-                            HorizontalDivider()
+            if (p.options.appQuery.isNotBlank()) {
+                AppPicker(vm, p.options, vm::cancel)
+            } else
+                AlertDialog(
+                    onDismissRequest = vm::cancel,
+                    title = { Text(p.options.title) },
+                    text = {
+                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                            p.options.choices.forEach { opt ->
+                                Text(
+                                    opt.label,
+                                    Modifier.fillMaxWidth()
+                                        .clickable { vm.choose(opt) }
+                                        .padding(vertical = 15.dp),
+                                )
+                                HorizontalDivider()
+                            }
                         }
-                    }
-                },
-                confirmButton = { TextButton(onClick = vm::cancel) { Text("Отмена") } },
-            )
+                    },
+                    confirmButton = { TextButton(onClick = vm::cancel) { Text("Отмена") } },
+                )
         is Pending.Forget ->
             Confirm(
                 "Удалить из памяти?",

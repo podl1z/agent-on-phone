@@ -12,10 +12,14 @@
             <category android:name="android.intent.category.LAUNCHER"/>
         </intent>
         <intent><action android:name="android.speech.RecognitionService"/></intent>
+        <intent><action android:name="android.speech.action.RECOGNIZE_SPEECH"/></intent>
+        <package android:name="org.telegram.messenger"/>
+        <package android:name="org.telegram.messenger.web"/>
+        <package android:name="org.thunderdog.challegram"/>
         <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
         <package android:name="ru.yandex.yandexmaps"/>
     </queries>
-    <application android:allowBackup="false" android:usesCleartextTraffic="false"
+    <application android:allowBackup="false" android:fullBackupContent="false" android:usesCleartextTraffic="false"
         android:dataExtractionRules="@xml/no_backup"
         android:icon="@drawable/ic_orbit" android:label="@string/app_name"
         android:theme="@style/Theme.Agent" android:supportsRtl="true">

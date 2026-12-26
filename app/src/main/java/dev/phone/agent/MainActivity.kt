@@ -3,12 +3,9 @@ package dev.phone.agent
 import android.Manifest
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.activity.ComponentActivity
@@ -32,11 +29,50 @@ class MainActivity : ComponentActivity() {
         Voice(this, vm::show) { active -> runOnUiThread { speaking = active } }
     }
     private var waitingForSpeech by mutableStateOf(false)
+    private var windowChat: String? = null
+    private val speechWindow =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val chat = windowChat ?: return@registerForActivityResult
+            windowChat = null
+            // A translucent speech window can return without ever stopping this activity.
+            waitingForSpeech = false
+            if (vm.current.id != chat) return@registerForActivityResult
+            if (result.resultCode == RESULT_OK) {
+                val text =
+                    result.data
+                        ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                        ?.firstOrNull()
+                        .orEmpty()
+                        .trim()
+                if (text.isEmpty()) vm.show("Не расслышал. Попробуй ещё раз.")
+                recognized(text)
+            } else if (result.resultCode != RESULT_CANCELED) {
+                vm.voiceIssue = "Системное окно · код ${result.resultCode}"
+                vm.show("Служба распознавания не вернула текст.")
+            }
+        }
+    private val input by lazy {
+        SpeechInput(
+            this,
+            { vm.voiceIssue = it },
+            vm::show,
+            {
+                windowChat = vm.current.id
+                runCatching { speechWindow.launch(speechIntent()) }
+                    .onFailure { windowChat = null }
+                    .isSuccess
+            },
+            ::recognized,
+        )
+    }
     private var locationTask: Task? = null
     private val recording =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
             if (allowed && vm.page == Page.CHAT) listen()
-            else if (!allowed) vm.show("Микрофон недоступен. Команду можно ввести текстом.")
+            else if (!allowed) {
+                vm.voiceIssue = MIC_DENIED
+                vm.show(MIC_DENIED)
+            }
         }
     private val location =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -55,6 +91,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        windowChat = savedInstanceState?.getString("windowChat")
         enableEdgeToEdge()
         setContent { AppScreen(vm, this, waitingForSpeech) }
     }
@@ -94,7 +131,43 @@ class MainActivity : ComponentActivity() {
     }
 
     fun launch(option: Option) {
-        vm.result(option, safe { startActivity(option.intent) })
+        val success =
+            if (option.app == null) safe { startActivity(option.intent) }
+            else
+                (listOf(option.app.pkg) + option.alternatives).any { pkg ->
+                    openApp(pkg, Intent(option.intent).setPackage(pkg))
+                }
+        vm.result(option, success)
+    }
+
+    private fun openApp(pkg: String, launcher: Intent): Boolean {
+        // Always target the chosen package. Never send a generic deep link to another client.
+        if (
+            runCatching {
+                startActivity(packageManager.getLaunchIntentForPackage(pkg) ?: launcher)
+            }
+                .isSuccess
+        )
+            return true
+        if (
+            Build.VERSION.SDK_INT >= 33 &&
+                runCatching {
+                    startIntentSender(
+                        packageManager.getLaunchIntentSenderForPackage(pkg),
+                        null,
+                        0,
+                        0,
+                        0,
+                    )
+                }
+                    .isSuccess
+        )
+            return true
+        return (pkg in telegramPackages || pkg == telegramX) &&
+            runCatching {
+                startActivity(Intent(Intent.ACTION_VIEW, "tg://".toUri()).setPackage(pkg))
+            }
+                .isSuccess
     }
 
     fun listen() {
@@ -102,28 +175,36 @@ class MainActivity : ComponentActivity() {
             quiet()
             return
         }
-        if (vm.working) return
-        if (
-            checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
-                PackageManager.PERMISSION_GRANTED
-        ) {
+        if (vm.working || vm.pending != null || windowChat != null) return
+        if (vm.prefs.voiceMode != "window" && !canRecord()) {
             recording.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
+        voice.stop()
         waitingForSpeech = true
-        voice.listen {
-            waitingForSpeech = false
-            if (it.isNotBlank() && vm.page == Page.CHAT) {
-                if (vm.draft.isBlank()) vm.send(it) else vm.draft += " $it"
-            }
+        input.listen(vm.prefs.voiceMode)
+    }
+
+    private fun recognized(text: String) {
+        waitingForSpeech = false
+        if (text.isNotBlank() && vm.page == Page.CHAT && !vm.working && vm.pending == null) {
+            if (vm.draft.isBlank()) vm.send(text) else vm.draft += " $text"
         }
     }
 
-    fun speak(text: String) = voice.speak(text)
+    fun speak(text: String) {
+        if (!waitingForSpeech) voice.speak(text)
+    }
 
     fun quiet() {
         waitingForSpeech = false
+        input.stop()
         voice.stop()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("windowChat", windowChat)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onStop() {
@@ -132,6 +213,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        input.stop()
         voice.close()
         super.onDestroy()
     }
@@ -143,18 +225,12 @@ class Voice(
     private val playback: (Boolean) -> Unit,
 ) {
     @Volatile private var utterance = ""
-    private var recognizer: SpeechRecognizer? = null
     private var speaker: TextToSpeech? = null
     private var next = ""
     private var ready = false
     private val ru = Locale.forLanguageTag("ru-RU")
 
     fun stop() {
-        recognizer?.let {
-            recognizer = null
-            it.cancel()
-            it.destroy()
-        }
         next = ""
         utterance = ""
         playback(false)
@@ -168,95 +244,7 @@ class Voice(
         ready = false
     }
 
-    fun listen(result: (String) -> Unit) {
-        stop()
-        val onDevice =
-            Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
-        start(onDevice, result)
-    }
-
-    private fun start(local: Boolean, done: (String) -> Unit) {
-        try {
-            val engine =
-                when {
-                    local && Build.VERSION.SDK_INT >= 31 ->
-                        SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-                    SpeechRecognizer.isRecognitionAvailable(context) ->
-                        SpeechRecognizer.createSpeechRecognizer(context)
-                    else -> {
-                        warn("Установи службу распознавания речи с поддержкой русского языка.")
-                        done("")
-                        return
-                    }
-                }
-            recognizer = engine
-            engine.setRecognitionListener(
-                object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) = Unit
-
-                    override fun onBeginningOfSpeech() = Unit
-
-                    override fun onRmsChanged(rmsdB: Float) = Unit
-
-                    override fun onBufferReceived(buffer: ByteArray?) = Unit
-
-                    override fun onEndOfSpeech() = Unit
-
-                    override fun onPartialResults(partialResults: Bundle?) = Unit
-
-                    override fun onEvent(eventType: Int, params: Bundle?) = Unit
-
-                    override fun onError(error: Int) {
-                        if (recognizer !== engine) return
-                        stop()
-                        if (local && error in listOf(4, 5, 12, 13)) {
-                            start(false, done)
-                            return
-                        }
-                        warn(
-                            when (error) {
-                                SpeechRecognizer.ERROR_NO_MATCH,
-                                SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
-                                    "Не расслышал. Попробуй ещё раз."
-                                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
-                                    "Нужен доступ к микрофону."
-                                else ->
-                                    "Распознавание недоступно. Проверь русский голосовой пакет и соединение."
-                            }
-                        )
-                        done("")
-                    }
-
-                    override fun onResults(results: Bundle?) {
-                        if (recognizer !== engine) return
-                        val text =
-                            results
-                                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                                ?.firstOrNull()
-                                .orEmpty()
-                        stop()
-                        done(text)
-                    }
-                }
-            )
-            engine.startListening(
-                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                    .putExtra(
-                        RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                        RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
-                    )
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, ru.toLanguageTag())
-                    .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, local)
-            )
-        } catch (_: RuntimeException) {
-            stop()
-            warn("Не удалось запустить распознавание.")
-            done("")
-        }
-    }
-
     fun speak(text: String) {
-        if (recognizer != null) return
         next = text.take(TextToSpeech.getMaxSpeechInputLength())
         if (speaker == null) {
             speaker =

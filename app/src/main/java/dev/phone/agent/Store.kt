@@ -52,6 +52,7 @@ data class Profile(
     val welcomed: Boolean = false,
     val skipIntro: Boolean = false,
     val contextSince: Long = 0L,
+    val appAliases: Map<String, String> = emptyMap(),
 )
 
 @Keep
@@ -63,6 +64,7 @@ data class Preferences(
     val local: Boolean = false,
     val accounts: List<Registration> = emptyList(),
     val active: String = "",
+    val voiceMode: String = "auto",
 )
 
 @Keep

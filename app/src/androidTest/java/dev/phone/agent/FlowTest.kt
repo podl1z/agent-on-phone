@@ -164,8 +164,20 @@ class FlowTest {
         try {
             Store(ctx, dbName, alias).apply {
                 save(session)
-                save(Preferences(active = account.key, accounts = listOf(account)))
-                save(account.key, Profile(facts = listOf(fact)))
+                save(
+                    Preferences(
+                        active = account.key,
+                        accounts = listOf(account),
+                        voiceMode = "window",
+                    )
+                )
+                save(
+                    account.key,
+                    Profile(
+                        facts = listOf(fact),
+                        appAliases = mapOf("my-secret-alias" to "my.secret.package"),
+                    ),
+                )
                 save(account.key, msg)
                 close()
             }
@@ -176,6 +188,8 @@ class FlowTest {
                     "unique-message-893",
                     "dummy-refresh",
                     "test@example.invalid",
+                    "my-secret-alias",
+                    "my.secret.package",
                 )
                 .forEach {
                     assertFalse(raw.contains(it))
@@ -183,6 +197,12 @@ class FlowTest {
             Store(ctx, dbName, alias).apply {
                 assertEquals(session, session(account.key))
                 assertEquals(account, preferences().accounts.single())
+                assertEquals("window", preferences().voiceMode)
+                assertEquals(
+                    "my.secret.package",
+                    profile(account.key).appAliases["my-secret-alias"],
+                )
+                assertTrue(profile("local").appAliases.isEmpty())
                 assertEquals(msg, dialogs(account.key).single())
                 assertEquals(fact, profile(account.key).facts.single())
                 assertTrue(profile("local").facts.isEmpty())

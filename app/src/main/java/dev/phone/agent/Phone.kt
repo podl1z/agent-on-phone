@@ -2,7 +2,6 @@ package dev.phone.agent
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -49,38 +48,22 @@ fun routeUrl(from: Point, to: Point, mode: String, web: Boolean): String {
         "rtext=$from~$to&rtt=$mode"
 }
 
-data class Option(val label: String, val intent: Intent, val receipt: String, val web: String = "")
+data class Option(
+    val label: String,
+    val intent: Intent,
+    val receipt: String,
+    val web: String = "",
+    val app: AppInfo? = null,
+    val rememberAs: String = "",
+    val alternatives: List<String> = emptyList(),
+)
 
-data class Options(val title: String, val choices: List<Option>, val forceChoice: Boolean = false)
-
-val aliases =
-    mapOf(
-        "телеграм" to "telegram",
-        "телеграмм" to "telegram",
-        "ютуб" to "youtube",
-        "ютьюб" to "youtube",
-        "вотсап" to "whatsapp",
-        "ватсап" to "whatsapp",
-        "вацап" to "whatsapp",
-        "хром" to "chrome",
-        "вк" to "вконтакте",
-        "vk" to "вконтакте",
-        "дискорд" to "discord",
-        "чат гпт" to "chatgpt",
-        "яндекс карты" to "яндекс карты",
-        "калькулятор" to "calculator",
-        "часы" to "clock",
-        "настройки" to "settings",
-        "камера" to "camera",
-        "календарь" to "calendar",
-        "яндекс музыку" to "яндекс музыка",
-        "браузер" to "chrome",
-        "галерею" to "галерея",
-        "камеру" to "camera",
-        "почту" to "gmail",
-    )
-
-fun appKey(label: String) = label.key().let { aliases[it] ?: it }.replace(" ", "")
+data class Options(
+    val title: String,
+    val choices: List<Option>,
+    val forceChoice: Boolean = false,
+    val appQuery: String = "",
+)
 
 fun Context.hasLocation() =
     listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
@@ -90,42 +73,94 @@ class Phone(private val context: Context) {
     private val pm
         get() = context.packageManager
 
-    suspend fun prepare(task: Task, manualStart: String? = null): Options =
+    suspend fun prepare(
+        task: Task,
+        manualStart: String? = null,
+        aliases: Map<String, String> = emptyMap(),
+    ): Options =
         withContext(Dispatchers.IO) {
             if (!task.valid) throw Notice("Не удалось разобрать команду. Уточни параметры.")
             when (task.type) {
-                "app" -> apps(task.target)
+                "app" -> apps(task.target, aliases)
                 "timer" -> timer(task.seconds)
                 "route" -> route(task, manualStart)
                 else -> throw Notice("Команда не поддерживается.")
             }
         }
 
-    private fun apps(name: String): Options {
-        val wanted = appKey(name)
-        if (wanted.isBlank()) throw Notice("Укажи название приложения.")
-        val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val choices =
-            pm.queryIntentActivities(main, 0)
-                .mapNotNull { item ->
-                    val info = item.activityInfo
-                    if (info.packageName == context.packageName || !info.exported || !info.enabled)
-                        return@mapNotNull null
-                    val label = item.loadLabel(pm).toString()
-                    val key = appKey(label)
-                    val exact =
-                        key == wanted || (wanted == "яндекскарты" && info.packageName == MAPS)
-                    if (!exact && (wanted.length < 2 || !key.contains(wanted)))
-                        return@mapNotNull null
-                    val intent = Intent.makeMainActivity(ComponentName(info.packageName, info.name))
-                    exact to Option(label, intent, "Открыл приложение «$label».")
+    // Some launchers expose a user-enabled activity alias whose manifest default is disabled.
+    // Ask Android for launchable activities and keep both the launcher and application labels.
+    suspend fun catalog(): List<AppInfo> =
+        withContext(Dispatchers.IO) {
+            val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val items =
+                pm.queryIntentActivities(main, 0)
+                    .mapNotNull { item ->
+                        val info = item.activityInfo
+                        if (info.packageName == context.packageName || !info.exported)
+                            return@mapNotNull null
+                        runCatching {
+                            AppInfo(
+                                info.packageName,
+                                item.loadLabel(pm).toString(),
+                                info.applicationInfo.loadLabel(pm).toString(),
+                            )
+                        }
+                            .getOrNull()
+                    }
+                    .associateByTo(linkedMapOf()) { it.pkg }
+            for (pkg in telegramPackages + telegramX) {
+                if (pkg in items) continue
+                runCatching {
+                    val app = pm.getApplicationInfo(pkg, 0)
+                    if (app.enabled) items[pkg] = AppInfo(pkg, app.loadLabel(pm).toString())
                 }
-                .distinctBy { it.second.intent.component }
-        val exact = choices.filter { it.first }
-        val results = exact.ifEmpty { choices }.map { it.second }
-        if (results.isEmpty())
-            throw Notice("Приложение «$name» не найдено. Проверь название на главном экране.")
-        return Options("Какое приложение открыть?", results, exact.isEmpty())
+            }
+            items.values.sortedBy { it.label.lowercase() }
+        }
+
+    fun appOption(app: AppInfo, rememberAs: String = ""): Option {
+        val intent =
+            Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_LAUNCHER)
+                .setPackage(app.pkg)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return Option(
+            app.label,
+            intent,
+            "Открыл приложение «${app.label}».",
+            app = app,
+            rememberAs = rememberAs,
+        )
+    }
+
+    private suspend fun apps(raw: String, aliases: Map<String, String>): Options {
+        val name = cleanAppName(raw)
+        val key = appKey(name)
+        if (key.isBlank()) throw Notice("Укажи название приложения.")
+        val matches = matchApps(name, catalog(), aliases)
+        // Android can sometimes start a known package even if the launcher query omitted it.
+        val known =
+            when (key) {
+                "telegram" -> telegramPackages
+                "telegramx" -> listOf(telegramX)
+                else -> emptyList()
+            }
+        if (
+            known.isNotEmpty() &&
+                matches.apps.none { it.pkg in known } &&
+                aliases.keys.none { appKey(it) == key }
+        ) {
+            val label = if (key == "telegram") "Telegram" else "Telegram X"
+            val option = appOption(AppInfo(known.first(), label)).copy(alternatives = known.drop(1))
+            return Options(label, listOf(option))
+        }
+        return Options(
+            "Какое приложение открыть?",
+            matches.apps.map { appOption(it) },
+            forceChoice = !matches.auto,
+            appQuery = name,
+        )
     }
 
     private fun timer(seconds: Int): Options {

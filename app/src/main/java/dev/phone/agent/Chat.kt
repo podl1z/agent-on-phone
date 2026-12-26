@@ -47,8 +47,11 @@ fun dateLabel(time: Long, full: Boolean = false): String =
             )
         )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Chat(vm: Agent, host: MainActivity, listening: Boolean) {
+    val typing = WindowInsets.isImeVisible
+    val frame by animateFloatAsState(if (typing) 0f else 1f, tween(170), label = "composer frame")
     val focus = LocalFocusManager.current
     val current = vm.current
     val messages = current.messages
@@ -63,12 +66,17 @@ fun Chat(vm: Agent, host: MainActivity, listening: Boolean) {
                 Modifier.weight(1f).fillMaxWidth(),
                 contentAlignment = Alignment.Center,
             ) {
-                val orbSize = if (maxHeight < 515.dp) 142.dp else 200.dp
+                val orbSize =
+                    when {
+                        typing -> (maxHeight - 106.dp).coerceIn(0.dp, 128.dp)
+                        maxHeight < 515.dp -> 142.dp
+                        else -> 200.dp
+                    }
                 Column(
                     Modifier.verticalScroll(rememberScrollState()).padding(vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Orbit(Modifier.size(orbSize), listening)
+                    if (orbSize > 0.dp) Orbit(Modifier.size(orbSize), listening)
                     Text(
                         if (listening) "Слушаю…" else "Чем помочь?",
                         fontSize = 31.sp,
@@ -85,65 +93,76 @@ fun Chat(vm: Agent, host: MainActivity, listening: Boolean) {
                         color = muted,
                         textAlign = TextAlign.Center,
                     )
-                    Spacer(Modifier.height(26.dp))
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(9.dp),
-                    ) {
-                        Shortcut("Маршрут", "До дома", Icons.Rounded.NearMe, colors.primary) {
-                            host.quiet()
-                            vm.send("Проложи маршрут домой")
-                        }
-                        Shortcut("Таймер", "15 минут", Icons.Rounded.Timer, colors.tertiary) {
-                            host.quiet()
-                            vm.send("Поставь таймер на 15 минут")
-                        }
-                        Shortcut(
-                            "Память",
-                            "Мои факты",
-                            Icons.Rounded.AutoAwesomeMotion,
-                            colors.secondary,
-                        ) {
-                            host.quiet()
-                            vm.navigate(Page.MEMORY)
-                        }
-                    }
-                    if (!vm.profile.skipIntro && vm.profile.facts.isEmpty()) {
-                        Spacer(Modifier.height(12.dp))
+                    if (!typing) {
+                        Spacer(Modifier.height(26.dp))
                         Row(
-                            Modifier.fillMaxWidth()
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(colors.primary.copy(.08f))
-                                .border(1.dp, colors.primary.copy(.17f), RoundedCornerShape(20.dp))
-                                .clickable {
-                                    host.quiet()
-                                    vm.navigate(Page.TRANSFER)
-                                }
-                                .padding(start = 15.dp, top = 14.dp, bottom = 14.dp, end = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(9.dp),
                         ) {
-                            Icon(Icons.Rounded.MoveToInbox, null, tint = colors.primary)
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    "Перенести память из ChatGPT",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    "Текст или файл со сводкой",
-                                    fontSize = 13.sp,
-                                    lineHeight = 18.sp,
-                                    color = muted,
-                                )
+                            Shortcut("Маршрут", "До дома", Icons.Rounded.NearMe, colors.primary) {
+                                host.quiet()
+                                vm.send("Проложи маршрут домой")
                             }
-                            IconButton(onClick = vm::skip) {
-                                Icon(
-                                    Icons.Rounded.Close,
-                                    "Скрыть",
-                                    tint = muted,
-                                    modifier = Modifier.size(18.dp),
-                                )
+                            Shortcut("Таймер", "15 минут", Icons.Rounded.Timer, colors.tertiary) {
+                                host.quiet()
+                                vm.send("Поставь таймер на 15 минут")
+                            }
+                            Shortcut(
+                                "Память",
+                                "Мои факты",
+                                Icons.Rounded.AutoAwesomeMotion,
+                                colors.secondary,
+                            ) {
+                                host.quiet()
+                                vm.navigate(Page.MEMORY)
+                            }
+                        }
+                        if (!vm.profile.skipIntro && vm.profile.facts.isEmpty()) {
+                            Spacer(Modifier.height(12.dp))
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(colors.primary.copy(.08f))
+                                    .border(
+                                        1.dp,
+                                        colors.primary.copy(.17f),
+                                        RoundedCornerShape(20.dp),
+                                    )
+                                    .clickable {
+                                        host.quiet()
+                                        vm.navigate(Page.TRANSFER)
+                                    }
+                                    .padding(
+                                        start = 15.dp,
+                                        top = 14.dp,
+                                        bottom = 14.dp,
+                                        end = 4.dp,
+                                    ),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Rounded.MoveToInbox, null, tint = colors.primary)
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        "Перенести память из ChatGPT",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        "Текст или файл со сводкой",
+                                        fontSize = 13.sp,
+                                        lineHeight = 18.sp,
+                                        color = muted,
+                                    )
+                                }
+                                IconButton(onClick = vm::skip) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        "Скрыть",
+                                        tint = muted,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -193,7 +212,7 @@ fun Chat(vm: Agent, host: MainActivity, listening: Boolean) {
         if (messages.isEmpty() && waiting) Caption(vm.busy + "…", Modifier.padding(6.dp))
         if (listening && messages.isNotEmpty())
             Caption("Слушаю…", Modifier.padding(8.dp), colors.primary)
-        val shape = RoundedCornerShape(28.dp)
+        val shape = RoundedCornerShape((28f * frame).dp)
         fun submit() {
             focus.clearFocus()
             host.quiet()
@@ -202,20 +221,26 @@ fun Chat(vm: Agent, host: MainActivity, listening: Boolean) {
         Row(
             Modifier.fillMaxWidth()
                 .clip(shape)
-                .background(colors.surfaceContainerHigh.copy(.87f))
+                .background(colors.surfaceContainerHigh.copy(.87f * frame))
                 .border(
                     1.dp,
-                    if (listening) colors.primary else colors.outlineVariant.copy(.75f),
+                    if (listening) colors.primary.copy(alpha = frame)
+                    else colors.outlineVariant.copy(.75f * frame),
                     shape,
                 )
-                .padding(start = 18.dp, end = 7.dp, top = 7.dp, bottom = 7.dp),
+                .padding(
+                    start = (6 + 12 * frame).dp,
+                    end = (7 * frame).dp,
+                    top = 7.dp,
+                    bottom = 7.dp,
+                ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BasicTextField(
                 vm.draft,
                 { vm.draft = it.take(12000) },
                 Modifier.weight(1f).padding(vertical = 8.dp),
-                maxLines = 6,
+                maxLines = if (typing) 4 else 6,
                 enabled = !listening,
                 textStyle =
                     TextStyle(color = colors.onSurface, fontSize = 16.sp, lineHeight = 22.sp),
@@ -271,20 +296,21 @@ fun Chat(vm: Agent, host: MainActivity, listening: Boolean) {
                 )
             }
         }
-        Box(
-            Modifier.fillMaxWidth()
-                .clickable { if (vm.online) host.link(USAGE) else vm.navigate(Page.SETTINGS) }
-                .padding(vertical = 10.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                if (vm.online) "Подписка ChatGPT  ·  Управлять лимитами"
-                else "Локальный режим  ·  Подключить ChatGPT",
-                color = muted,
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
-            )
-        }
+        if (!typing)
+            Box(
+                Modifier.fillMaxWidth()
+                    .clickable { if (vm.online) host.link(USAGE) else vm.navigate(Page.SETTINGS) }
+                    .padding(vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    if (vm.online) "Подписка ChatGPT  ·  Управлять лимитами"
+                    else "Локальный режим  ·  Подключить ChatGPT",
+                    color = muted,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                )
+            }
     }
 }
 

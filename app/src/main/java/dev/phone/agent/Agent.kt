@@ -81,6 +81,7 @@ class Agent(app: Application) : AndroidViewModel(app) {
         private set
 
     var draft by mutableStateOf("")
+    var voiceIssue by mutableStateOf("")
     var stream by mutableStateOf("")
         private set
 
@@ -573,7 +574,7 @@ class Agent(app: Application) : AndroidViewModel(app) {
             return
         }
         try {
-            val choices = phone.prepare(t, from)
+            val choices = phone.prepare(t, from, profile.appAliases)
             pending =
                 if (choices.choices.size == 1 && !choices.forceChoice && !manualChoice)
                     Pending.Launch(choices.choices.first())
@@ -600,12 +601,34 @@ class Agent(app: Application) : AndroidViewModel(app) {
         pending = Pending.Launch(o)
     }
 
+    suspend fun apps() = phone.catalog()
+
+    fun chooseApp(app: AppInfo, rememberAs: String) = choose(phone.appOption(app, rememberAs))
+
+    private fun withAlias(name: String, pkg: String?): Profile {
+        val label = cleanAppName(name)
+        val key = appKey(label)
+        if (key.isEmpty() || !Task("app", label).valid) return profile
+        val rest = profile.appAliases.filterKeys { appKey(it) != key }
+        return profile.copy(appAliases = if (pkg == null) rest else rest + (label to pkg))
+    }
+
+    fun setAlias(name: String, pkg: String?) =
+        job("Сохраняю") {
+            update(withAlias(name, pkg))
+        }
+
     fun result(o: Option, success: Boolean) {
         pending = null
         job("Сохраняю") {
             val msg =
                 when {
                     success -> Message(o.receipt, kind = "action", web = o.web)
+                    o.app != null ->
+                        Message(
+                            "Android не открыл «${o.label}». Проверь, что приложение включено в этом профиле и разрешён запуск из других приложений. Можно привязать другой ярлык в настройках агента.",
+                            kind = "error",
+                        )
                     o.web.isNotEmpty() ->
                         Message(
                             "Не удалось открыть Карты. Маршрут доступен в браузере.",
@@ -618,7 +641,11 @@ class Agent(app: Application) : AndroidViewModel(app) {
                             kind = "error",
                         )
                 }
-            append(msg)
+            val next =
+                if (success && o.app != null && o.rememberAs.isNotBlank())
+                    withAlias(o.rememberAs, o.app.pkg)
+                else profile
+            append(msg, next)
         }
     }
 }
