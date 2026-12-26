@@ -1,0 +1,17 @@
+/.local/
+/local.properties
+/.idea/
+.gradle/
+.kotlin/
+build/
+*.iml
+*.keystore
+*.jks
+*.p12
+*.log
+/artifacts/
+*.apk
+*.aab
+*.apks
+*.hprof
+.cxx/
