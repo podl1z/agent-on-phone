@@ -1,0 +1,42 @@
+# Проверка сборки
+
+Требуются JDK 17 и Android SDK 36. Запусти из корня проекта в PowerShell.
+
+```powershell
+.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:lintRelease :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
+```
+
+Сборка release подписывается при наличии локального ключа разработчика. Для тестов опубликованной версии скачай подписанные APK из релизов. Тестовый APK и инструментальные проверки используют отдельный пакет с суффиксом .debug.
+
+## Проверки на Android
+
+Используй только отдельный чистый эмулятор с Google APIs, Chrome, системными часами и экранной клавиатурой. Убедись, что в нём нет личных данных. Тест создаёт таймер, открывает браузер с тестовым маршрутом, сохраняет фиктивные данные и снимки интерфейса. Параметры journey и phone включают эти сценарии явно.
+
+```powershell
+adb devices
+$env:ANDROID_SERIAL = "emulator-5570"   # замени на серийный номер тестового AVD
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+$runner = 'dev.phone.agent.debug.test/androidx.test.runner.AndroidJUnitRunner'
+adb install -r artifacts/Agent-on-Phone-0.1.0.apk
+adb shell am instrument -w -e class dev.phone.agent.FlowTest -e journey dev.phone.agent $runner
+adb install -r artifacts/Agent-on-Phone-0.1.1.apk
+adb shell am instrument -w -e class 'dev.phone.agent.PhoneTest#upgrade' -e phone emulator $runner
+```
+
+Сначала проверяются локальное хранение и изоляция профилей, тестовый вход и ответ GPT, передаваемые Android параметры и сценарий от первого запуска до повторного открытия истории. Проверка upgrade должна увидеть старые чаты и память. Самостоятельно можно прогнать FlowTest на чистой установке 0.1.1. Живой аккаунт для этого не используется.
+
+## Приложения и голос
+
+На тот же AVD установи [официальный APK Telegram](https://telegram.org/android) с пакетом org.telegram.messenger.web без входа. Для двух других приложений скрипт собирает пустые экраны с реальными названиями ярлыков и отдельными идентификаторами dev.phone.agent.fixture.*. Нужны Build Tools 35.0.0, ANDROID_HOME и обычный отладочный ключ Android.
+
+```powershell
+.\tools\Install-TestLaunchers.ps1 -Serial $env:ANDROID_SERIAL
+foreach ($test in @('keyboard','apps','rememberChoice','diagnostics')) {
+    adb shell am instrument -w -e class "dev.phone.agent.PhoneTest#$test" -e phone emulator $runner
+}
+```
+
+Проверь строку OK в конце каждого запуска. В тесте apps проверяется пакет, который оказался на экране. В rememberChoice выбор должен сохраниться после остановки приложения, затем тест удаляет привязку. Для diagnostics нужна системная служба com.google.android.tts. Тест выдаёт агенту разрешение на микрофон, проверяет диагностику, открывает и отменяет окно распознавания, возвращает режим «Авто».
+
+В релизной проверке на эмуляторе отдельно подменялась служба Android тестовым провайдером. При отказе с кодом 9 и выданном разрешении агент должен перейти к следующему режиму. Когда служба возвращает текст «Открой пожалуйста хсе апп икс», открывается тестовый ярлык ВШЭ. Реальный звук и ограничения конкретной прошивки проверяются [на телефоне](ORIGINOS.md).
