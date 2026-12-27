@@ -465,7 +465,7 @@ class Agent(app: Application) : AndroidViewModel(app) {
             else update(next)
         }
 
-    private suspend fun append(msg: Message, next: Profile = profile) {
+    private suspend fun append(msg: Message, next: Profile = profile, readAloud: Boolean = true) {
         val updated = current.copy(messages = current.messages + msg)
         commit {
             store.atomic {
@@ -476,11 +476,46 @@ class Agent(app: Application) : AndroidViewModel(app) {
         profile = next
         current = updated
         history = listOf(updated) + history.filterNot { it.id == updated.id }
-        if (!interrupted && prefs.speak && !msg.user && msg.kind != "error" && msg.kind != "action")
+        if (
+            readAloud &&
+                !interrupted &&
+                prefs.speak &&
+                !msg.user &&
+                msg.kind != "error" &&
+                msg.kind != "action"
+        )
             speech = msg.content
     }
 
     fun send(input: String = draft) {
+        submit(input, false)
+    }
+
+    // Called on the main thread. The dialog owns playback for this turn only.
+    suspend fun dialogTurn(input: String): String? {
+        if (working || pending != null || draft.isNotBlank()) return null
+        val before = current
+        submit(input, true)
+        val turn = running ?: return null
+        turn.join()
+        if (
+            turn.isCancelled ||
+                running !== turn ||
+                interrupted ||
+                pending != null ||
+                current.id != before.id ||
+                current.messages.size != before.messages.size + 2
+        )
+            return null
+        return current.messages
+            .last()
+            .takeUnless {
+                it.user || it.kind in setOf("error", "task", "action")
+            }
+            ?.content
+    }
+
+    private fun submit(input: String, dialog: Boolean) {
         val text = input.trim()
         if (working || pending != null || text.isEmpty()) return
         if (text.length > 12_000) {
@@ -539,13 +574,13 @@ class Agent(app: Application) : AndroidViewModel(app) {
                             if (changed) System.currentTimeMillis() else profile.contextSince,
                     )
                 if (reply.forget.isNotEmpty()) {
-                    append(Message(reply.text, kind = "memory"))
+                    append(Message(reply.text, kind = "memory"), readAloud = !dialog)
                     pending = Pending.Forget(reply.forget)
                 } else if (reply.task != null) {
                     val t = reply.task
                     if (!t.valid) throw Notice("Уточни название или параметры команды.")
                     val msg = reply.text.ifBlank { t.description }
-                    append(Message(msg, kind = "task"), next)
+                    append(Message(msg, kind = "task"), next, readAloud = !dialog)
                     busy = "Готовлю действие"
                     if (reply.suggest) pending = Pending.Allow(t) else prepare(t)
                 } else {
@@ -559,7 +594,11 @@ class Agent(app: Application) : AndroidViewModel(app) {
                             localAnswer != null || !online -> "local"
                             else -> ""
                         }
-                    append(Message(safe, follow = reply.follow, kind = kind), next)
+                    append(
+                        Message(safe, follow = reply.follow, kind = kind),
+                        next,
+                        readAloud = !dialog,
+                    )
                 }
                 if (merged.changes.isNotEmpty()) show("Память обновлена · ${merged.changes.size}")
             } catch (e: CancellationException) {

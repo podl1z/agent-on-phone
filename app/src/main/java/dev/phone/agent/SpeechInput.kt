@@ -96,6 +96,7 @@ class SpeechInput(
     private val warn: (String) -> Unit,
     private val external: () -> Boolean,
     private val done: (String) -> Unit,
+    private val progress: (String?, Float?) -> Unit,
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
@@ -172,11 +173,23 @@ class SpeechInput(
 
                     override fun onEndOfSpeech() = watchdog(12000)
 
-                    override fun onRmsChanged(rmsdB: Float) = Unit
+                    override fun onRmsChanged(rmsdB: Float) {
+                        if (recognizer === engine && rmsdB.isFinite())
+                            progress(null, (rmsdB + 2f) / 12f)
+                    }
 
                     override fun onBufferReceived(buffer: ByteArray?) = Unit
 
-                    override fun onPartialResults(partialResults: Bundle?) = Unit
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        if (recognizer !== engine) return
+                        val words =
+                            partialResults
+                                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                                ?.firstOrNull()
+                                ?.trim()
+                                ?.take(300) ?: return
+                        progress(if (Secrets.matches(words)) "…" else words, null)
+                    }
 
                     override fun onEvent(eventType: Int, params: Bundle?) = Unit
 
@@ -201,7 +214,9 @@ class SpeechInput(
                 }
             )
             watchdog(8000)
-            engine.startListening(speechIntent(local))
+            engine.startListening(
+                speechIntent(local).putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            )
         } catch (_: RuntimeException) {
             failure(START_FAILED)
         }

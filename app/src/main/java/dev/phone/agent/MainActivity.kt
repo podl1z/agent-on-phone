@@ -1,13 +1,10 @@
 package dev.phone.agent
 
 import android.Manifest
-import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.speech.RecognizerIntent
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -18,7 +15,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.net.toUri
-import java.util.Locale
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 open class MainActivity : ComponentActivity() {
     val compact
@@ -38,13 +38,38 @@ open class MainActivity : ComponentActivity() {
     }
     private var waitingForSpeech by mutableStateOf(false)
     private var windowChat: String? = null
+    private var windowDialog = false
+    // Activity results may arrive before the host resumes. Never submit while hidden.
+    private var returnedSpeech: String? = null
+    private var dialogChat: String? = null
+    private var micTurn: Long? = null
+    private var automatic = false
+    private var nextListen: Job? = null
+    private var startWhenFocused: String? = null
+    var dialogStatus by mutableStateOf(DialogStatus())
+        private set
+
+    private val dialog = VoiceDialog(DialogPort())
+    private val dialogPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+            if (!allowed) {
+                startWhenFocused = null
+                vm.voiceIssue = MIC_DENIED
+                vm.show(MIC_DENIED)
+            } else startIfReady()
+        }
     private val speechWindow =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             val chat = windowChat ?: return@registerForActivityResult
             windowChat = null
+            val externalDialog = windowDialog
+            windowDialog = false
             // A translucent speech window can return without ever stopping this activity.
             waitingForSpeech = false
-            if (vm.current.id != chat) return@registerForActivityResult
+            if (vm.current.id != chat || (externalDialog && micTurn == null)) {
+                dialog.finish()
+                return@registerForActivityResult
+            }
             if (result.resultCode == RESULT_OK) {
                 val text =
                     result.data
@@ -53,8 +78,13 @@ open class MainActivity : ComponentActivity() {
                         .orEmpty()
                         .trim()
                 if (text.isEmpty()) vm.show("Не расслышал. Попробуй ещё раз.")
-                recognized(text)
-            } else if (result.resultCode != RESULT_CANCELED) {
+                if (externalDialog) {
+                    returnedSpeech = text
+                    startIfReady()
+                } else recognized(text)
+            } else {
+                dialog.finish()
+                if (result.resultCode == RESULT_CANCELED) return@registerForActivityResult
                 vm.voiceIssue = "Системное окно · код ${result.resultCode}"
                 vm.show("Служба распознавания не вернула текст.")
             }
@@ -65,12 +95,22 @@ open class MainActivity : ComponentActivity() {
             { vm.voiceIssue = it },
             vm::show,
             {
-                windowChat = vm.current.id
-                runCatching { speechWindow.launch(speechIntent()) }
-                    .onFailure { windowChat = null }
-                    .isSuccess
+                if (micTurn != null && automatic) {
+                    dialog.pause("Для системного окна нажми «Продолжить».")
+                    true
+                } else {
+                    windowChat = vm.current.id
+                    windowDialog = micTurn != null
+                    runCatching { speechWindow.launch(speechIntent()) }
+                        .onFailure {
+                            windowChat = null
+                            windowDialog = false
+                        }
+                        .isSuccess
+                }
             },
-            ::recognized,
+            { recognized(it) },
+            { words, level -> micTurn?.let { dialog.progress(it, words, level) } },
         )
     }
     private var locationTask: Task? = null
@@ -100,6 +140,7 @@ open class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         windowChat = savedInstanceState?.getString("windowChat")
+        windowDialog = savedInstanceState?.getBoolean("windowDialog") == true
         if (compact) {
             val overScrim = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
             enableEdgeToEdge(statusBarStyle = overScrim, navigationBarStyle = overScrim)
@@ -227,8 +268,14 @@ open class MainActivity : ComponentActivity() {
         input.listen(vm.prefs.voiceMode)
     }
 
-    private fun recognized(text: String) {
+    private fun recognized(text: String, external: Boolean = false) {
         waitingForSpeech = false
+        micTurn?.let {
+            if (dialogChat == vm.current.id && (external || hasWindowFocus()))
+                dialog.heard(it, text, external)
+            else dialog.finish()
+            return
+        }
         if (
             text.isNotBlank() &&
                 (compact || vm.page == Page.CHAT) &&
@@ -244,100 +291,149 @@ open class MainActivity : ComponentActivity() {
     }
 
     fun quiet() {
+        startWhenFocused = null
+        if (dialogStatus.active) {
+            dialog.finish()
+            return
+        }
+        stopAudio()
+    }
+
+    private fun stopAudio() {
+        returnedSpeech = null
+        nextListen?.cancel()
+        nextListen = null
+        micTurn = null
         waitingForSpeech = false
         input.stop()
         voice.stop()
     }
 
+    fun beginDialog() {
+        if (vm.working || vm.pending != null || windowChat != null || vm.draft.isNotBlank()) return
+        startWhenFocused = vm.current.id
+        if (vm.prefs.voiceMode != "window" && !canRecord()) {
+            dialogPermission.launch(Manifest.permission.RECORD_AUDIO)
+        } else startIfReady()
+    }
+
+    private fun startIfReady() {
+        if (
+            !hasWindowFocus() ||
+                !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+        )
+            return
+        returnedSpeech?.let {
+            returnedSpeech = null
+            if (micTurn != null) recognized(it, external = true)
+            return
+        }
+        val chat = startWhenFocused ?: return
+        startWhenFocused = null
+        if (
+            vm.current.id != chat ||
+                vm.working ||
+                vm.pending != null ||
+                vm.draft.isNotBlank() ||
+                (!compact && vm.page != Page.CHAT) ||
+                (vm.prefs.voiceMode != "window" && !canRecord())
+        )
+            return
+        vm.clearSpeech()
+        dialogChat = chat
+        dialog.start()
+    }
+
+    fun pauseDialog() = dialog.pause()
+
+    fun endDialog() {
+        if (dialogStatus.phase == DialogPhase.THINKING) {
+            if (vm.canStop) vm.cancel() else vm.leaveChat()
+        }
+        quiet()
+    }
+
+    private inner class DialogPort : VoiceDialog.Port {
+        override fun render(status: DialogStatus) {
+            dialogStatus = status
+            if (!status.active) dialogChat = null
+        }
+
+        override fun stopAudio() = this@MainActivity.stopAudio()
+
+        override fun listen(token: Long, automatic: Boolean) {
+            if (
+                !hasWindowFocus() ||
+                    dialogChat != vm.current.id ||
+                    vm.pending != null ||
+                    vm.working ||
+                    vm.draft.isNotBlank()
+            ) {
+                dialog.finish()
+                return
+            }
+            this@MainActivity.automatic = automatic
+            micTurn = token
+            input.listen(vm.prefs.voiceMode)
+        }
+
+        override fun submit(token: Long, text: String) {
+            lifecycleScope.launch {
+                val response = vm.dialogTurn(text)
+                if (dialog.current(token, DialogPhase.THINKING)) {
+                    if (dialogChat == vm.current.id && hasWindowFocus())
+                        dialog.answered(token, response)
+                    else dialog.finish()
+                }
+            }
+        }
+
+        override fun speak(token: Long, text: String) {
+            voice.speak(text) { dialog.playbackFinished(token, it) }
+        }
+
+        override fun afterPlayback(token: Long) {
+            nextListen = lifecycleScope.launch {
+                delay(400)
+                nextListen = null
+                dialog.ready(token)
+            }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) startIfReady()
+        else if (windowChat == null && dialogStatus.active) dialog.finish()
+    }
+
+    override fun onPostResume() {
+        super.onPostResume()
+        startIfReady()
+    }
+
+    override fun onPause() {
+        if (windowChat == null) dialog.finish()
+        super.onPause()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("windowChat", windowChat)
+        outState.putBoolean("windowDialog", windowDialog)
         super.onSaveInstanceState(outState)
     }
 
     override fun onStop() {
-        quiet()
+        if (windowChat == null) quiet()
         access.activityStopped()
         if (!isChangingConfigurations && !access.inAgent) vm.leaveChat()
         super.onStop()
     }
 
     override fun onDestroy() {
+        dialog.finish()
         input.stop()
         voice.close()
         super.onDestroy()
-    }
-}
-
-class Voice(
-    private val context: Context,
-    private val warn: (String) -> Unit,
-    private val playback: (Boolean) -> Unit,
-) {
-    @Volatile private var utterance = ""
-    private var speaker: TextToSpeech? = null
-    private var next = ""
-    private var ready = false
-    private val ru = Locale.forLanguageTag("ru-RU")
-
-    fun stop() {
-        next = ""
-        utterance = ""
-        playback(false)
-        speaker?.stop()
-    }
-
-    fun close() {
-        stop()
-        speaker?.shutdown()
-        speaker = null
-        ready = false
-    }
-
-    fun speak(text: String) {
-        next = text.take(TextToSpeech.getMaxSpeechInputLength())
-        if (speaker == null) {
-            speaker =
-                TextToSpeech(context) { status ->
-                    val tts = speaker ?: return@TextToSpeech
-                    ready = status == TextToSpeech.SUCCESS && tts.setLanguage(ru) >= 0
-                    if (ready) {
-                        tts.setOnUtteranceProgressListener(
-                            object : UtteranceProgressListener() {
-                                override fun onStart(id: String) {
-                                    if (id == utterance) playback(true)
-                                }
-
-                                override fun onDone(id: String) {
-                                    if (id == utterance) playback(false)
-                                }
-
-                                @Suppress("OVERRIDE_DEPRECATION")
-                                override fun onError(id: String) {
-                                    if (id == utterance) playback(false)
-                                }
-                            }
-                        )
-                        play()
-                    } else {
-                        warn("Озвучивание недоступно. Проверь русский голосовой пакет.")
-                        tts.shutdown()
-                        speaker = null
-                    }
-                }
-        } else if (ready) play()
-    }
-
-    private fun play() {
-        if (next.isNotBlank()) {
-            utterance = uid()
-            if (
-                speaker?.speak(next, TextToSpeech.QUEUE_FLUSH, null, utterance) ==
-                    TextToSpeech.ERROR
-            ) {
-                playback(false)
-                warn("Не удалось озвучить ответ.")
-            }
-        }
-        next = ""
     }
 }
