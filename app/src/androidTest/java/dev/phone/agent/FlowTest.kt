@@ -20,8 +20,10 @@ import com.nimbusds.jwt.SignedJWT
 import java.net.Socket
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -234,6 +236,16 @@ class FlowTest {
             }
             Store(ctx, dbName, alias).apply {
                 assertEquals(large, dialogs("local").single())
+                // Include sizes either side of the provider call and SQLite row boundaries.
+                for (length in listOf(32767, 32768, 32769, 262143, 262144, 262145)) {
+                    val empty = large.copy(messages = listOf(Message("")))
+                    val overhead = com.google.gson.Gson().toJson(empty).toByteArray().size
+                    val text = "a".repeat(length - overhead)
+                    val dialog =
+                        empty.copy(messages = listOf(empty.messages.single().copy(content = text)))
+                    save("local", dialog)
+                    assertEquals(dialog, dialogs("local").single())
+                }
                 save("local", large.copy(messages = listOf(Message("short"))))
                 assertEquals("short", dialogs("local").single().messages.single().content)
                 remove("local", large)
@@ -260,6 +272,38 @@ class FlowTest {
         assertEquals("mt", r.intent.data?.getQueryParameter("rtt"))
         assertTrue(r.web.startsWith("https://yandex.ru/maps/"))
         assertEquals(Intent.ACTION_VIEW, Phone.webOnly(r.web).action)
+    }
+
+    @Test
+    fun backgroundActionsRequireConfirmation() = runBlocking {
+        withContext(Dispatchers.Main) {
+            val agent = (ctx.applicationContext as AgentApp).agent
+            suspend fun waitUntilIdle() =
+                withTimeout(8000) {
+                    while (agent.working) delay(15)
+                }
+            waitUntilIdle()
+            assertTrue(agent.loaded)
+            val task = Task("timer", seconds = 143)
+            // No activity is running. Nothing in this test actually sets a timer.
+            agent.execute(task)
+            agent.leaveChat()
+            waitUntilIdle()
+            val resume = agent.pending as Pending.Resume
+            assertEquals(143, resume.option.intent.getIntExtra(AlarmClock.EXTRA_LENGTH, -1))
+            agent.cancel()
+            assertNull(agent.pending)
+
+            agent.execute(task)
+            waitUntilIdle()
+            val ready = agent.pending as Pending.Launch
+            agent.leaveChat()
+            val deferred = agent.pending as Pending.Resume
+            assertSame(ready.option, deferred.option)
+            agent.choose(deferred.option)
+            assertSame(ready.option, (agent.pending as Pending.Launch).option)
+            agent.cancel()
+        }
     }
 
     // Explicitly opt in only on a fresh, disposable emulator.

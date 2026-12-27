@@ -61,7 +61,9 @@ fun Chat(vm: Agent, host: MainActivity, listening: Boolean) {
         if (messages.isNotEmpty()) state.scrollToItem(0)
     }
     Column(Modifier.fillMaxSize()) {
-        if (messages.isEmpty())
+        if (messages.isEmpty() && host.compact)
+            QuickGreeting(Modifier.weight(1f).fillMaxWidth(), listening, vm, host)
+        else if (messages.isEmpty())
             BoxWithConstraints(
                 Modifier.weight(1f).fillMaxWidth(),
                 contentAlignment = Alignment.Center,
@@ -240,7 +242,7 @@ fun Chat(vm: Agent, host: MainActivity, listening: Boolean) {
                 vm.draft,
                 { vm.draft = it.take(12000) },
                 Modifier.weight(1f).padding(vertical = 8.dp),
-                maxLines = if (typing) 4 else 6,
+                maxLines = if (host.compact) 3 else if (typing) 4 else 6,
                 enabled = !listening,
                 textStyle =
                     TextStyle(color = colors.onSurface, fontSize = 16.sp, lineHeight = 22.sp),
@@ -296,7 +298,7 @@ fun Chat(vm: Agent, host: MainActivity, listening: Boolean) {
                 )
             }
         }
-        if (!typing)
+        if (!typing && !host.compact)
             Box(
                 Modifier.fillMaxWidth()
                     .clickable { if (vm.online) host.link(USAGE) else vm.navigate(Page.SETTINGS) }

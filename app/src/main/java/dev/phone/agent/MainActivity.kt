@@ -9,10 +9,10 @@ import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.activity.viewModels
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,8 +20,16 @@ import androidx.compose.runtime.setValue
 import androidx.core.net.toUri
 import java.util.Locale
 
-class MainActivity : ComponentActivity() {
-    private val vm: Agent by viewModels()
+open class MainActivity : ComponentActivity() {
+    val compact
+        get() = this is QuickActivity
+
+    internal val access
+        get() = (application as AgentApp).quick
+
+    private val vm
+        get() = (application as AgentApp).agent
+
     var speaking by mutableStateOf(false)
         private set
 
@@ -68,7 +76,7 @@ class MainActivity : ComponentActivity() {
     private var locationTask: Task? = null
     private val recording =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
-            if (allowed && vm.page == Page.CHAT) listen()
+            if (allowed && (compact || vm.page == Page.CHAT)) listen()
             else if (!allowed) {
                 vm.voiceIssue = MIC_DENIED
                 vm.show(MIC_DENIED)
@@ -92,8 +100,35 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         windowChat = savedInstanceState?.getString("windowChat")
-        enableEdgeToEdge()
+        if (compact) {
+            val overScrim = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            enableEdgeToEdge(statusBarStyle = overScrim, navigationBarStyle = overScrim)
+        } else enableEdgeToEdge()
+        if (!compact) access.publishShortcut()
         setContent { AppScreen(vm, this, waitingForSpeech) }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        access.activityStarted()
+    }
+
+    fun expand() {
+        quiet()
+        if (vm.loaded && vm.prefs.seen && vm.page != Page.TRANSFER) vm.navigate(Page.CHAT)
+        if (
+            safe {
+                startActivity(
+                    Intent(this, MainActivity::class.java)
+                        .addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        )
+                )
+            }
+        )
+            finish()
     }
 
     fun file() = safe {
@@ -131,13 +166,20 @@ class MainActivity : ComponentActivity() {
     }
 
     fun launch(option: Option) {
+        if ((vm.pending as? Pending.Launch)?.option !== option || isFinishing) return
         val success =
-            if (option.app == null) safe { startActivity(option.intent) }
+            if (option.app == null)
+                safe {
+                    val intent = Intent(option.intent)
+                    if (compact) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(intent)
+                }
             else
                 (listOf(option.app.pkg) + option.alternatives).any { pkg ->
                     openApp(pkg, Intent(option.intent).setPackage(pkg))
                 }
         vm.result(option, success)
+        if (compact && success) finish()
     }
 
     private fun openApp(pkg: String, launcher: Intent): Boolean {
@@ -187,7 +229,12 @@ class MainActivity : ComponentActivity() {
 
     private fun recognized(text: String) {
         waitingForSpeech = false
-        if (text.isNotBlank() && vm.page == Page.CHAT && !vm.working && vm.pending == null) {
+        if (
+            text.isNotBlank() &&
+                (compact || vm.page == Page.CHAT) &&
+                !vm.working &&
+                vm.pending == null
+        ) {
             if (vm.draft.isBlank()) vm.send(text) else vm.draft += " $text"
         }
     }
@@ -209,6 +256,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         quiet()
+        access.activityStopped()
+        if (!isChangingConfigurations && !access.inAgent) vm.leaveChat()
         super.onStop()
     }
 
@@ -262,7 +311,7 @@ class Voice(
                                     if (id == utterance) playback(false)
                                 }
 
-                                @Deprecated("Compatibility callback")
+                                @Suppress("OVERRIDE_DEPRECATION")
                                 override fun onError(id: String) {
                                     if (id == utterance) playback(false)
                                 }

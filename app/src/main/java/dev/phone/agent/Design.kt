@@ -69,8 +69,12 @@ val muted
 val radius = RoundedCornerShape(24.dp)
 
 @Composable
-fun AgentTheme(dark: Boolean, content: @Composable () -> Unit) {
+fun AgentTheme(dark: Boolean, transparent: Boolean = false, content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = if (dark) Night else Day) {
+        if (transparent) {
+            content()
+            return@MaterialTheme
+        }
         Surface(Modifier.fillMaxSize(), color = colors.background) {
             Box(Modifier.fillMaxSize()) {
                 Canvas(Modifier.matchParentSize()) {

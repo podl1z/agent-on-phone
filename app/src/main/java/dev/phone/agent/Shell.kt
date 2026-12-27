@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,12 +44,15 @@ fun AppScreen(vm: Agent, host: MainActivity, listening: Boolean) {
     SideEffect {
         val window = host.window
         WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = !dark
-            isAppearanceLightNavigationBars = !dark
+            // The compact panel sits above a dimmed app of unknown brightness.
+            isAppearanceLightStatusBars = !dark && !host.compact
+            isAppearanceLightNavigationBars = !dark && !host.compact
         }
     }
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    val onTop = lifecycle == Lifecycle.State.RESUMED
+    val onTop =
+        lifecycle == Lifecycle.State.RESUMED &&
+            androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
     LaunchedEffect(vm.browser, onTop) {
         if (onTop)
             vm.browser?.let {
@@ -70,9 +74,11 @@ fun AppScreen(vm: Agent, host: MainActivity, listening: Boolean) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     fun openMenu() {
         host.quiet()
         focus.clearFocus()
+        keyboard?.hide()
         scope.launch { drawer.open() }
     }
     fun back() {
@@ -84,10 +90,15 @@ fun AppScreen(vm: Agent, host: MainActivity, listening: Boolean) {
             vm.canStop -> vm.cancel()
         }
     }
-    BackHandler(!drawer.isOpen && (vm.page != Page.CHAT || listening || vm.canStop)) { back() }
-    AgentTheme(dark) {
+    BackHandler(
+        !host.compact && !drawer.isOpen && (vm.page != Page.CHAT || listening || vm.canStop)
+    ) {
+        back()
+    }
+    AgentTheme(dark, transparent = host.compact) {
         Box(Modifier.fillMaxSize()) {
             when {
+                host.compact -> QuickWindow(vm, host, listening)
                 !vm.loaded ->
                     Column(
                         Modifier.align(Alignment.Center),
@@ -135,6 +146,7 @@ fun AppScreen(vm: Agent, host: MainActivity, listening: Boolean) {
                                             Page.HISTORY to Icons.Rounded.History,
                                             Page.MEMORY to Icons.Rounded.AutoAwesomeMotion,
                                             Page.TOOLS to Icons.Rounded.Widgets,
+                                            Page.QUICK to Icons.Rounded.TouchApp,
                                             Page.SETTINGS to Icons.Rounded.Settings,
                                         )
                                         .forEach { (page, icon) ->
@@ -271,6 +283,7 @@ fun AppScreen(vm: Agent, host: MainActivity, listening: Boolean) {
                                     Page.TRANSFER -> Transfer(vm, host)
                                     Page.HISTORY -> History(vm)
                                     Page.TOOLS -> Actions(vm, host)
+                                    Page.QUICK -> QuickSettings(vm, host)
                                     Page.SETTINGS -> SettingsScreen(vm, host)
                                 }
                             }
@@ -279,6 +292,8 @@ fun AppScreen(vm: Agent, host: MainActivity, listening: Boolean) {
                         }
                     }
             }
+            // Only the active host presents dialogs and notices from the shared session.
+            if (lifecycle != Lifecycle.State.RESUMED) return@Box
             if (vm.notice.isNotBlank()) {
                 LaunchedEffect(vm.notice) {
                     delay(5300)
@@ -440,6 +455,18 @@ fun SignIn(vm: Agent) {
 @Composable
 private fun Prompts(vm: Agent, host: MainActivity) {
     when (val p = vm.pending) {
+        is Pending.Resume -> {
+            val label =
+                when {
+                    p.option.app != null -> "Открыть приложение «${p.option.label}»?"
+                    p.option.web.isNotEmpty() ->
+                        "Передать маршрут до «${p.option.label}» в Яндекс Карты?"
+                    else -> "Поставить таймер на ${p.option.label}?"
+                }
+            Confirm("Продолжить действие?", label, "Выполнить", vm::cancel) {
+                vm.choose(p.option)
+            }
+        }
         is Pending.Allow ->
             Confirm("Выполнить команду?", p.task.description, "Выполнить", vm::cancel) {
                 vm.execute(p.task)

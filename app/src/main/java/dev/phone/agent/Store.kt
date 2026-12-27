@@ -13,6 +13,7 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import com.google.gson.Gson
+import java.io.ByteArrayOutputStream
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.util.Base64
@@ -139,11 +140,26 @@ class Store(context: Context, dbName: String = "agent.db", alias: String = "phon
             }
     }
 
+    // Keep individual Android Keystore calls small on older devices. The record is still
+    // a single AES-GCM operation. Only return the result after doFinal succeeds.
+    private fun Cipher.finishRecord(bytes: ByteArray, start: Int = 0): ByteArray {
+        val step = 32 * 1024
+        if (bytes.size - start <= step) return doFinal(bytes, start, bytes.size - start)
+        val out = ByteArrayOutputStream(bytes.size + 16)
+        var offset = start
+        while (bytes.size - offset > step) {
+            update(bytes, offset, step)?.let { out.write(it) }
+            offset += step
+        }
+        out.write(doFinal(bytes, offset, bytes.size - offset))
+        return out.toByteArray()
+    }
+
     private fun put(owner: String, kind: String, obj: Any, ref: String = "") {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key)
         cipher.updateAAD("$owner|$kind|$ref".toByteArray())
-        val data = cipher.doFinal(gson.toJson(obj).toByteArray())
+        val data = cipher.finishRecord(gson.toJson(obj).toByteArray())
         val encrypted = cipher.iv + data
         // A single SQLite cursor row may not fit a long conversation on Android.
         // Keep one authenticated envelope, and split only the ciphertext.
@@ -165,7 +181,7 @@ class Store(context: Context, dbName: String = "agent.db", alias: String = "phon
 
     private fun payload(r: Record): ByteArray {
         if (r.payload.isNotEmpty()) return r.payload
-        val output = java.io.ByteArrayOutputStream()
+        val output = ByteArrayOutputStream()
         dao.list(r.owner, "parts:${r.kind}:${r.ref}").forEach { output.write(it.payload) }
         return output.toByteArray()
     }
@@ -176,7 +192,7 @@ class Store(context: Context, dbName: String = "agent.db", alias: String = "phon
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes, 0, 12))
         cipher.updateAAD("${r.owner}|${r.kind}|${r.ref}".toByteArray())
         return gson.fromJson(
-            String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8),
+            String(cipher.finishRecord(bytes, 12), Charsets.UTF_8),
             T::class.java,
         )
     }

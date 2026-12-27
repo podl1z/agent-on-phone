@@ -227,6 +227,12 @@ fun SettingsScreen(vm: Agent, host: MainActivity) {
         }
         Label("Приложения")
         AppSettings(vm)
+        Label("Быстрый вызов")
+        Glass {
+            Entry(Icons.Rounded.TouchApp, "Окно поверх приложений", "Планета, плитка и ярлык") {
+                vm.navigate(Page.QUICK)
+            }
+        }
         Label("Голос и оформление")
         Glass {
             VoiceSettings(vm, host)

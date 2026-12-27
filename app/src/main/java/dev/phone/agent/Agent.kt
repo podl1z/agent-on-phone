@@ -23,6 +23,7 @@ enum class Page(val title: String) {
     HISTORY("История"),
     MEMORY("Память"),
     TOOLS("Действия"),
+    QUICK("Быстрый вызов"),
     SETTINGS("Настройки"),
     TRANSFER("Перенос памяти"),
 }
@@ -37,6 +38,8 @@ sealed interface Pending {
     data class Pick(val options: Options) : Pending
 
     data class Launch(val option: Option) : Pending
+
+    data class Resume(val option: Option) : Pending
 
     data class Forget(val items: List<Fact>) : Pending
 }
@@ -54,6 +57,7 @@ class Agent(app: Application) : AndroidViewModel(app) {
     private val api = Assistant(network)
     private val auth = Auth(network)
     private var running: Job? = null
+    private var interrupted = false
     private var owner = GUEST
     private var session: Session? = null
     private val context
@@ -141,6 +145,7 @@ class Agent(app: Application) : AndroidViewModel(app) {
 
     private fun job(label: String, work: suspend CoroutineScope.() -> Unit) {
         if (working) return
+        interrupted = false
         busy = label
         running = viewModelScope.launch {
             try {
@@ -213,6 +218,14 @@ class Agent(app: Application) : AndroidViewModel(app) {
 
     fun clearSpeech() {
         speech = null
+    }
+
+    // A reply may finish after the user leaves the chat. Never play it out loud or
+    // open another app unexpectedly when the user next brings the agent forward.
+    fun leaveChat() {
+        interrupted = true
+        speech = null
+        (pending as? Pending.Launch)?.let { pending = Pending.Resume(it.option) }
     }
 
     fun opened() {
@@ -463,7 +476,7 @@ class Agent(app: Application) : AndroidViewModel(app) {
         profile = next
         current = updated
         history = listOf(updated) + history.filterNot { it.id == updated.id }
-        if (prefs.speak && !msg.user && msg.kind != "error" && msg.kind != "action")
+        if (!interrupted && prefs.speak && !msg.user && msg.kind != "error" && msg.kind != "action")
             speech = msg.content
     }
 
@@ -576,9 +589,10 @@ class Agent(app: Application) : AndroidViewModel(app) {
         try {
             val choices = phone.prepare(t, from, profile.appAliases)
             pending =
-                if (choices.choices.size == 1 && !choices.forceChoice && !manualChoice)
-                    Pending.Launch(choices.choices.first())
-                else Pending.Pick(choices)
+                if (choices.choices.size == 1 && !choices.forceChoice && !manualChoice) {
+                    val option = choices.choices.first()
+                    if (interrupted) Pending.Resume(option) else Pending.Launch(option)
+                } else Pending.Pick(choices)
         } catch (e: NeedStart) {
             pending = Pending.EditPlace(e.task, true, null)
         } catch (e: NeedTarget) {
