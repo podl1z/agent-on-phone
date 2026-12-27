@@ -54,6 +54,7 @@ fun Chat(vm: Agent, host: MainActivity, listening: Boolean) {
     val frame by animateFloatAsState(if (typing) 0f else 1f, tween(170), label = "composer frame")
     val focus = LocalFocusManager.current
     val current = vm.current
+    val dialog = host.dialogStatus
     val messages = current.messages
     val state = rememberLazyListState()
     val waiting = vm.working && vm.busy != "Сохраняю"
@@ -61,7 +62,9 @@ fun Chat(vm: Agent, host: MainActivity, listening: Boolean) {
         if (messages.isNotEmpty()) state.scrollToItem(0)
     }
     Column(Modifier.fillMaxSize()) {
-        if (messages.isEmpty() && host.compact)
+        if (dialog.active && messages.isEmpty())
+            ConversationPanel(host, dialog, Modifier.weight(1f).fillMaxWidth(), true)
+        else if (messages.isEmpty() && host.compact)
             QuickGreeting(Modifier.weight(1f).fillMaxWidth(), listening, vm, host)
         else if (messages.isEmpty())
             BoxWithConstraints(
@@ -195,13 +198,18 @@ fun Chat(vm: Agent, host: MainActivity, listening: Boolean) {
                     Bubble(
                         msg,
                         host,
-                        if (retry == null) null
+                        if (retry == null || dialog.active) null
                         else {
                             { vm.draft = retry }
                         },
                     )
                 }
             }
+        if (dialog.active) {
+            if (messages.isNotEmpty())
+                ConversationPanel(host, dialog, Modifier.fillMaxWidth(), false)
+            return@Column
+        }
         if (host.speaking)
             TextButton(
                 onClick = host::quiet,
@@ -255,6 +263,16 @@ fun Chat(vm: Agent, host: MainActivity, listening: Boolean) {
                     field()
                 },
             )
+            if (!listening && !vm.working && vm.draft.isBlank() && vm.pending == null)
+                IconButton(
+                    onClick = {
+                        focus.clearFocus()
+                        host.beginDialog()
+                    },
+                    modifier = Modifier.padding(end = 4.dp),
+                ) {
+                    Icon(Icons.Rounded.GraphicEq, "Голосовой диалог", tint = colors.secondary)
+                }
             if (!listening && !vm.working && vm.draft.isNotBlank())
                 IconButton(
                     onClick = {

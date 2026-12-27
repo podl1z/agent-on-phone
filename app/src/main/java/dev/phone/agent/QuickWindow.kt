@@ -44,7 +44,11 @@ fun QuickWindow(vm: Agent, host: MainActivity, listening: Boolean) {
         }
     }
     BackHandler {
-        if (listening || host.speaking) host.quiet() else minimize()
+        when {
+            host.dialogStatus.active -> host.endDialog()
+            listening || host.speaking -> host.quiet()
+            else -> minimize()
+        }
     }
     Box(Modifier.fillMaxSize()) {
         Box(
@@ -127,7 +131,10 @@ fun QuickWindow(vm: Agent, host: MainActivity, listening: Boolean) {
                                 Modifier.fillMaxWidth().height(if (dense) 44.dp else 58.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                if (vm.current.messages.isNotEmpty() || dense) {
+                                if (
+                                    (vm.current.messages.isNotEmpty() || dense) &&
+                                        !host.dialogStatus.active
+                                ) {
                                     Orbit(Modifier.size(42.dp), listening)
                                     Spacer(Modifier.width(6.dp))
                                 }

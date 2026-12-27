@@ -72,6 +72,9 @@ fun AppScreen(vm: Agent, host: MainActivity, listening: Boolean) {
         if (p is Pending.Launch && !vm.working && onTop) host.launch(p.option)
     }
     val drawer = rememberDrawerState(DrawerValue.Closed)
+    LaunchedEffect(drawer.targetValue) {
+        if (drawer.targetValue == DrawerValue.Open) host.quiet()
+    }
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -83,6 +86,7 @@ fun AppScreen(vm: Agent, host: MainActivity, listening: Boolean) {
     }
     fun back() {
         when {
+            host.dialogStatus.active -> host.endDialog()
             listening -> host.quiet()
             vm.reviewing -> vm.backToText()
             vm.page == Page.TRANSFER -> vm.navigate(Page.MEMORY)
@@ -91,7 +95,9 @@ fun AppScreen(vm: Agent, host: MainActivity, listening: Boolean) {
         }
     }
     BackHandler(
-        !host.compact && !drawer.isOpen && (vm.page != Page.CHAT || listening || vm.canStop)
+        !host.compact &&
+            !drawer.isOpen &&
+            (vm.page != Page.CHAT || listening || host.dialogStatus.active || vm.canStop)
     ) {
         back()
     }
