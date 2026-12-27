@@ -1,5 +1,6 @@
 package dev.phone.agent
 
+import android.graphics.Point
 import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -229,25 +230,53 @@ class FloatingTest {
         backToClock()
     }
 
+    // On the API 26 AVD, UiAutomator sometimes omits a visible right-edge overlay.
+    // Read the displayed window bounds in the test process and tap the actual centre.
+    private fun oreoPlanet(): Point? {
+        val window =
+            shell("dumpsys window windows").split("Window #").firstOrNull {
+                it.substringBefore('\n').contains("Планета агента") &&
+                    it.contains("package=$pkg ") &&
+                    it.contains("Surface: shown=true")
+            } ?: return null
+        val frame =
+            Regex("""mFrame=\[(\d+),(\d+)]\[(\d+),(\d+)]""").find(window)
+                ?: error("No bounds for visible overlay")
+        val (left, top, right, bottom) = frame.groupValues.drop(1).map { it.toInt() }
+        return Point((left + right) / 2, (top + bottom) / 2)
+    }
+
+    private fun planetCenter(): Point {
+        if (Build.VERSION.SDK_INT != 26) return find(planet).visibleCenter
+        repeat(30) {
+            oreoPlanet()?.let {
+                return it
+            }
+            Thread.sleep(100)
+        }
+        error("Planet window is not visible")
+    }
+
     @Test
     fun draggablePlanet() {
         // Requires manual overlay opt-in on this emulator. No appops grants on a user's device.
         clock()
-        val point = find(planet).visibleCenter
+        val point = planetCenter()
         val w = device.displayWidth
         val h = device.displayHeight
         val target = if (point.x > w / 2) w / 5 else w * 4 / 5
         device.swipe(point.x, point.y, target, h / 3, 26)
         Thread.sleep(680)
-        val dragged = find(planet).visibleCenter
+        val dragged = planetCenter()
         assertTrue(if (target < w / 2) dragged.x < w / 6 else dragged.x > w * 5 / 6)
         snap("planet")
-        find(planet).click()
+        if (Build.VERSION.SDK_INT == 26) device.click(dragged.x, dragged.y)
+        else find(planet).click()
         find(minimize)
-        waitGone(planet)
+        if (Build.VERSION.SDK_INT == 26) assertNull(oreoPlanet()) else waitGone(planet)
         find(minimize).click()
         backToClock()
-        val restored = find(planet).visibleCenter
+        val restored = planetCenter()
         assertTrue(kotlin.math.abs(restored.y - dragged.y) < 5)
         assertTrue(kotlin.math.abs(restored.x - dragged.x) < 5)
     }
