@@ -14,8 +14,8 @@ android {
         applicationId = "dev.phone.agent"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.2.0-alpha.1"
+        versionCode = 4
+        versionName = "0.2.0-alpha.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     val localKey = rootProject.file(".local/app.p12")

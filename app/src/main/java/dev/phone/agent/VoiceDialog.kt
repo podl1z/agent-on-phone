@@ -98,7 +98,8 @@ class VoiceDialog(private val port: Port) {
     // A null reply means an action, confirmation, cancellation or error. Do not start a new turn.
     fun answered(token: Long, text: String?) {
         if (!current(token, DialogPhase.THINKING)) return
-        if (text.isNullOrBlank()) finish() else port.speak(set(DialogPhase.SPEAKING), text)
+        if (text.isNullOrBlank()) finish()
+        else port.speak(set(DialogPhase.SPEAKING, if (manual) "После ответа — пауза" else ""), text)
     }
 
     fun playbackFinished(token: Long, success: Boolean) {

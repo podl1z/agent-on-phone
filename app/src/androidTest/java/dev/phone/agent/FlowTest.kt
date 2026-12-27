@@ -308,6 +308,32 @@ class FlowTest {
 
     // Explicitly opt in only on a fresh, disposable emulator.
     @Test
+    fun dialogTimerFollowUp() = runBlocking {
+        assumeTrue(
+            InstrumentationRegistry.getArguments().getString("dialog") == "emulator" &&
+                android.os.Build.MODEL.contains("sdk", true)
+        )
+        withContext(Dispatchers.Main) {
+            val agent = (ctx.applicationContext as AgentApp).agent
+            withTimeout(8000) { while (agent.working) delay(15) }
+            check(agent.loaded && agent.registration == null)
+            agent.newChat()
+            val question = agent.dialogTurn("Поставь таймер")
+            assertTrue(question?.contains("На сколько") == true)
+            assertEquals("timer", agent.current.messages.last().follow)
+            assertNull(agent.speech)
+            assertNull(agent.dialogTurn("На десять минут"))
+            val action = (agent.pending as Pending.Launch).option.intent
+            assertEquals(AlarmClock.ACTION_SET_TIMER, action.action)
+            assertEquals(600, action.getIntExtra(AlarmClock.EXTRA_LENGTH, -1))
+            agent.cancel()
+            assertNull(agent.pending)
+            assertEquals(4, agent.current.messages.size)
+        }
+    }
+
+    // Explicitly opt in only on a fresh, disposable emulator.
+    @Test
     fun emulatorJourney() {
         val pkg = InstrumentationRegistry.getArguments().getString("journey")
         assumeTrue(pkg == "dev.phone.agent" || pkg == "dev.phone.agent.debug")

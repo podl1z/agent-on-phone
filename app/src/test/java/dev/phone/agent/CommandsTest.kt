@@ -50,6 +50,17 @@ class CommandsTest {
     }
 
     @Test
+    fun spokenTimerFollowUp() {
+        val follow = answer("Поставь таймер.").follow
+        for (text in listOf("На десять минут.", "НА  10 МИНУТ!", "на 10 минут", "десять минут")) {
+            assertEquals(text, Task("timer", seconds = 600), answer(text, follow).task)
+        }
+        for (text in listOf("На -10 минут", "На 1.2 минуты", "На 25 часов")) {
+            assertNull(text, Commands.answer(text, saved, follow)?.task)
+        }
+    }
+
+    @Test
     fun routePhrases() {
         assertEquals(
             Task("route", saved[0].value, "mt"),

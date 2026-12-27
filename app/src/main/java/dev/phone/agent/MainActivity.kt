@@ -293,6 +293,7 @@ open class MainActivity : ComponentActivity() {
     fun quiet() {
         startWhenFocused = null
         if (dialogStatus.active) {
+            if (dialogStatus.phase == DialogPhase.THINKING) vm.leaveChat()
             dialog.finish()
             return
         }
@@ -347,9 +348,7 @@ open class MainActivity : ComponentActivity() {
     fun pauseDialog() = dialog.pause()
 
     fun endDialog() {
-        if (dialogStatus.phase == DialogPhase.THINKING) {
-            if (vm.canStop) vm.cancel() else vm.leaveChat()
-        }
+        if (dialogStatus.phase == DialogPhase.THINKING && vm.canStop) vm.cancel()
         quiet()
     }
 

@@ -306,7 +306,10 @@ fun AppScreen(vm: Agent, host: MainActivity, listening: Boolean) {
                     vm.show("")
                 }
                 Snackbar(
-                    Modifier.align(Alignment.BottomCenter)
+                    Modifier.align(
+                            if (host.dialogStatus.active) Alignment.TopCenter
+                            else Alignment.BottomCenter
+                        )
                         .safeDrawingPadding()
                         .imePadding()
                         .padding(12.dp),

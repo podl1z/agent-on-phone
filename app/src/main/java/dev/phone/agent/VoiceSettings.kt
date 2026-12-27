@@ -47,6 +47,9 @@ fun VoiceSettings(vm: Agent, host: MainActivity) {
     Entry(Icons.Rounded.GraphicEq, "Диагностика голоса", "Микрофон, службы и русский язык") {
         show = true
     }
+    Caption(
+        "Значок звуковой волны рядом с микрофоном запускает диалог. Агент читает ответы вслух и снова слушает. В режиме «Системное окно» нажимай «Продолжить» после каждого ответа."
+    )
     if (show) VoiceDiagnostics(vm, host) { show = false }
 }
 

@@ -156,18 +156,19 @@ class SpeechInput(
                     SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
                 else SpeechRecognizer.createSpeechRecognizer(context)
             recognizer = engine
-            fun watchdog(ms: Long) {
+            fun watchdog(ms: Long, error: Int = SERVICE_TIMEOUT) {
                 if (recognizer !== engine) return
                 timeout?.let { handler.removeCallbacks(it) }
                 timeout =
-                    Runnable { if (recognizer === engine) failure(SERVICE_TIMEOUT) }
+                    Runnable { if (recognizer === engine) failure(error) }
                         .also {
                             handler.postDelayed(it, ms)
                         }
             }
             engine.setRecognitionListener(
                 object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) = watchdog(20000)
+                    override fun onReadyForSpeech(params: Bundle?) =
+                        watchdog(20000, SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
 
                     override fun onBeginningOfSpeech() = watchdog(60000)
 

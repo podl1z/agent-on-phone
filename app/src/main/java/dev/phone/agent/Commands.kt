@@ -255,7 +255,7 @@ object Commands {
             if (app.length in 1..96 && !app.contains("://")) return Reply(task = Task("app", app))
         }
         if (follow == "timer" && !Regex("""[-−]\s*\d|\d[.,:]\d""").containsMatchIn(halfHour))
-            seconds(halfHour.removePrefix("на "))?.let {
+            seconds(halfHour.replaceFirst(Regex("""(?iu)^на\s+"""), ""))?.let {
                 return Reply(task = Task("timer", seconds = it))
             }
         if (follow == "app" && text.length in 1..60 && '?' !in raw)

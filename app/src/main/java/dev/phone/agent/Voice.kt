@@ -16,6 +16,7 @@ class Voice(
     private val handler = Handler(Looper.getMainLooper())
     private var speaker: TextToSpeech? = null
     private var initializing = false
+    private var playbackLimit = 0L
     private var utterance: String? = null
     private var pending = ""
     private var complete: ((Boolean) -> Unit)? = null
@@ -84,7 +85,13 @@ class Voice(
     private val listener =
         object : UtteranceProgressListener() {
             override fun onStart(id: String) {
-                handler.post { if (id == utterance) playback(true) }
+                handler.post {
+                    if (id == utterance) {
+                        handler.removeCallbacks(timeout)
+                        handler.postDelayed(timeout, playbackLimit)
+                        playback(true)
+                    }
+                }
             }
 
             override fun onDone(id: String) {
@@ -121,7 +128,8 @@ class Voice(
         val chunk = pending.take(cut)
         pending = pending.drop(cut).trimStart()
         utterance = uid()
-        handler.postDelayed(timeout, 15000L + 220L * chunk.length)
+        playbackLimit = 15000L + 220L * chunk.length
+        handler.postDelayed(timeout, 10000)
         if (
             speaker?.speak(chunk, TextToSpeech.QUEUE_FLUSH, null, utterance) != TextToSpeech.SUCCESS
         )
