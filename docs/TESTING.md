@@ -64,7 +64,7 @@ adb shell am instrument -w -e class 'dev.phone.agent.FloatingTest#draggablePlane
 
 ## Голосовой диалог
 
-Только на отдельном тестовом AVD с вымышленными данными и локальным режимом без аккаунтов. Установи подписанное приложение, debug и androidTest из ветки голосового диалога. Для сценария с Telegram используй эмулятор Android 15/16 с теми же приложениями, что в проверке быстрого вызова, и режимом «Авто». Запиши текущие значения `voice_recognition_service` и `tts_default_synth` на случай аварийного прерывания теста.
+Только на отдельном тестовом AVD с вымышленными данными и локальным режимом без аккаунтов. Установи подписанное приложение, debug и androidTest из ветки голосового диалога. Для сценария с Telegram используй эмулятор Android 8, 15 или 16 с системными «Часами», установленным Telegram с сайта (`org.telegram.messenger.web`) и режимом «Авто». Запиши текущие значения `voice_recognition_service` и `tts_default_synth` на случай аварийного прерывания теста.
 
 ```powershell
 adb shell settings get secure voice_recognition_service
